@@ -20,10 +20,10 @@ The live multiplayer service must remain unchanged while this feature is develop
 ## Required infrastructure before implementation/deployment
 
 1. Create a Cloudflare D1 database and bind it to the Worker as `DB`.
-2. Add Worker secrets for Google OAuth client ID/secret and the password/session pepper or signing key. Never commit secrets.
+2. Add Worker secrets for Google OAuth client ID/secret. Never commit secrets.
 3. Choose an email delivery provider and configure its API secret and verified sender/domain for verification and password-reset messages.
 4. Configure the exact public HTTPS callback URL for Google OAuth.
-5. Integrate the account screens and save-sync calls into the HTML client (the v9.4 client is a conversation file, not part of this server repository).
+5. The updated HTML client is delivered separately as `Animal_Simulator_io_v9_5_Contas_Visitante_CloudSave.html`; it is not stored in this server repository.
 
 ## Implemented API routes in this branch (not deployed)
 
@@ -33,11 +33,11 @@ The live multiplayer service must remain unchanged while this feature is develop
 - `POST /api/auth/google/start` and `GET /api/auth/google/callback`
 - `POST /api/auth/logout`
 - `GET /api/auth/me`
-- `POST /api/auth/verify-email`
-- `POST /api/auth/forgot-password` and `POST /api/auth/reset-password`
+- `GET /api/auth/verify-email?token=...` (email link) and `POST /api/auth/verify-email`
+- `POST /api/auth/forgot-password`, `GET /api/auth/reset-password?token=...` (reset form), and `POST /api/auth/reset-password`
 - `GET /api/player/save` and `PUT /api/player/save`
 
-All endpoints need strict input validation, rate limiting, origin/CSRF protection where applicable, neutral account-enumeration responses, expiry and revocation handling, and automated tests.
+The API validates basic input, uses bearer tokens (not cookies), and expires one-time tokens. Distributed rate limiting, stronger abuse controls, and automated integration tests are still required before public release.
 
 ## Guest progression and account linking
 
@@ -55,13 +55,13 @@ Configure these only in Cloudflare Worker settings (never commit values):
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 - `GOOGLE_REDIRECT_URI` (exact callback URL: `https://<worker-host>/api/auth/google/callback`).
 - `RESEND_API_KEY` and `MAIL_FROM` (verified sender).
-- `PUBLIC_GAME_URL` (optional HTTPS game URL for the post-Google-login redirect).
+- `PUBLIC_GAME_URL` (HTTPS URL where the HTML client is hosted; required for the Google callback to return to the game).
 
 Apply both migrations to D1 before deploying. The account API uses bearer tokens and no browser cookies. Passwords use PBKDF2-SHA-256 with a random per-user salt; only SHA-256 hashes of session/action tokens are stored. Cloud saves are limited to 128 KiB per request.
 
 ## Important remaining work
 
-- The HTML v9.4 client has not yet been modified to show account UI or call these routes.
+- The v9.5 HTML client now includes account UI, visitor creation, email/password registration/login, Google login initiation, and manual cloud upload/download. It calls the API host directly; these features remain unavailable until the Worker API and D1 database are deployed.
 - Add abuse controls/rate limiting before public launch. This first API foundation does not yet implement distributed rate limits.
 - Run automated tests for registration, guest linking, Google callback replay, session expiry, email token expiry, and save round trips before deployment.
 - Do not deploy until D1 migrations, Google OAuth credentials, Resend sender, and callback URL are configured and verified.
