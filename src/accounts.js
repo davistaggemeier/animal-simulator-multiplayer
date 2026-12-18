@@ -27,7 +27,9 @@ export async function handleAccountRequest(request, env, url) {
       if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return reply({ error: "Google OAuth não configurado no Worker." }, 503);
       const originToReturn = safeReturnOrigin(request, env);
       const redirectUri = url.origin + "/api/auth/google/callback";
-      const state = await signState({ origin: originToReturn, exp: Date.now() + 10 * 60 * 1000 }, env.AUTH_SECRET);
+      const guestSession = await getSession(request, env);
+      const guestId = guestSession?.user?.is_guest ? guestSession.user.id : null;
+      const state = await signState({ origin: originToReturn, guestId, exp: Date.now() + 10 * 60 * 1000 }, env.AUTH_SECRET);
       const google = new URL("https://accounts.google.com/o/oauth2/v2/auth");
       google.search = new URLSearchParams({
         client_id: env.GOOGLE_CLIENT_ID,
@@ -136,7 +138,17 @@ async function googleCallback(request, env, url, reply) {
   const profile = await profileResponse.json();
   if (!profileResponse.ok || !profile.sub || !profile.email || profile.email_verified !== true) return reply({ error: "A conta Google não forneceu um e-mail verificado." }, 401);
   const email = cleanEmail(profile.email), now = Date.now();
-  let user = await env.DB.prepare("SELECT * FROM users WHERE google_sub=? OR email=?").bind(profile.sub, email).first();
+  let user = null;
+  if (state.guestId) {
+    const guest = await env.DB.prepare("SELECT * FROM users WHERE id=? AND is_guest=1").bind(state.guestId).first();
+    const emailOwner = await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first();
+    if (guest && (!emailOwner || emailOwner.id === guest.id)) {
+      await env.DB.prepare("UPDATE users SET google_sub=?,email=?,display_name=?,is_guest=0,updated_at=? WHERE id=?")
+        .bind(profile.sub, email, cleanName(profile.name) || "Jogador", now, guest.id).run();
+      user = { ...guest, google_sub: profile.sub, email, display_name: cleanName(profile.name) || "Jogador", is_guest: 0 };
+    }
+  }
+  if (!user) user = await env.DB.prepare("SELECT * FROM users WHERE google_sub=? OR email=?").bind(profile.sub, email).first();
   if (user) {
     if (user.google_sub && user.google_sub !== profile.sub) return reply({ error: "Este e-mail já está associado a outro provedor." }, 409);
     await env.DB.prepare("UPDATE users SET google_sub=?,email=?,display_name=?,is_guest=0,updated_at=? WHERE id=?")
