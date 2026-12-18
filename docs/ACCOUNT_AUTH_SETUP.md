@@ -30,7 +30,7 @@ The live multiplayer service must remain unchanged while this feature is develop
 - `POST /api/auth/guest`
 - `POST /api/auth/register`
 - `POST /api/auth/login`
-- `GET /api/auth/google` and `GET /api/auth/google/callback`
+- `POST /api/auth/google/start` and `GET /api/auth/google/callback`
 - `POST /api/auth/logout`
 - `GET /api/auth/me`
 - `POST /api/auth/verify-email`
