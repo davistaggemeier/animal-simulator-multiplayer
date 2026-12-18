@@ -22,7 +22,7 @@ export default {
       });
     }
 
-    const match = url.pathname.match(/^\\/room\\/([a-zA-Z0-9_-]{1,48})$/);
+    const match = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]{1,48})$/);
     if (!match) return json({ error: "Use /room/<roomId>" }, 404);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return json({ error: "WebSocket upgrade required" }, 426);
@@ -310,6 +310,6 @@ function angleDifference(a, b) {
 }
 function cleanText(value, maxLength) {
   return typeof value === "string"
-    ? value.replace(/[<>\\u0000-\\u001f]/g, "").trim().slice(0, maxLength)
+    ? value.replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, maxLength)
     : "";
 }
