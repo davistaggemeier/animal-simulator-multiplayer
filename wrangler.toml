@@ -9,3 +9,8 @@ class_name = "RoomDO"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomDO"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "animal-simulator-accounts"
+database_id = "a6082933-129d-468a-abee-b3a0972596f6"
