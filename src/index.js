@@ -42,6 +42,24 @@ export class RoomDO {
     this.availableFood = new Set(Array.from({ length: 48 }, (_, i) => `food_${i}`));
     this.spawnedFoods = new Map();
     this.foodRespawnSeq = 0;
+    const loadFoodState = async () => {
+      if (!this.state.storage?.get) return;
+      const saved = await this.state.storage.get("shared-food-state");
+      if (saved && Array.isArray(saved.available)) {
+        this.availableFood = new Set(saved.available.filter(v => typeof v === "string" && /^food_[a-zA-Z0-9_-]{1,40}$/.test(v)));
+        this.spawnedFoods = new Map(
+          (Array.isArray(saved.spawned) ? saved.spawned : [])
+            .filter(food => food && typeof food.id === "string" && this.availableFood.has(food.id))
+            .map(food => [food.id, food])
+        );
+        this.foodRespawnSeq = Number.isInteger(saved.seq) && saved.seq >= 0 ? saved.seq : 0;
+      } else {
+        await this.persistFoodState();
+      }
+    };
+    this.storageReady = typeof this.state.blockConcurrencyWhile === "function"
+      ? this.state.blockConcurrencyWhile(loadFoodState)
+      : loadFoodState();
   }
 
   async fetch(request) {
@@ -86,7 +104,8 @@ export class RoomDO {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  onMessage(ws, raw) {
+  async onMessage(ws, raw) {
+    await this.storageReady;
     const session = this.sessions.get(ws);
     if (!session) return;
     if (typeof raw !== "string" || raw.length > MAX_MESSAGE_LENGTH) {
@@ -164,6 +183,7 @@ export class RoomDO {
       const nextFood = this.createRespawnFood();
       this.availableFood.add(nextFood.id);
       this.spawnedFoods.set(nextFood.id, nextFood);
+      await this.persistFoodState();
 
       const update = {
         type: "food-update",
@@ -287,6 +307,15 @@ export class RoomDO {
     }
 
     this.send(ws, { type: "error", message: "Unknown message type" });
+  }
+
+  async persistFoodState() {
+    if (!this.state.storage?.put) return;
+    await this.state.storage.put("shared-food-state", {
+      available: [...this.availableFood],
+      spawned: [...this.spawnedFoods.values()],
+      seq: this.foodRespawnSeq
+    });
   }
 
   createRespawnFood() {
