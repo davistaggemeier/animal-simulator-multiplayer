@@ -10,6 +10,10 @@ class_name = "RoomDO"
 tag = "v1"
 new_sqlite_classes = ["RoomDO"]
 
+[vars]
+GOOGLE_CLIENT_ID = "426896471210-a9shi5pak95g41d01l4c9s6i0f145qio.apps.googleusercontent.com"
+GOOGLE_REDIRECT_URI = "https://animal-simulator-multiplayer.davistaggemeier82.workers.dev/api/auth/google/callback"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "animal-simulator-accounts"
