@@ -1,3 +1,4 @@
+import { handleAccountRequest } from "./accounts.js";
 const MAX_PLAYERS = 100;
 const MAX_MESSAGE_LENGTH = 4096;
 const WORLD = { minX: 24, maxX: 2376, minY: 24, maxY: 1776 };
@@ -12,6 +13,7 @@ function json(data, status = 200) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) return handleAccountRequest(request, env);
     if (url.pathname === "/" || url.pathname === "/health") {
       return json({
         service: "Animal Simulator.io Multiplayer",
