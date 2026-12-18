@@ -130,6 +130,12 @@ export class RoomDO {
       return;
     }
 
+    if (message.type === "profile") {
+      session.name = cleanText(message.name, 20) || "Jogador";
+      this.scheduleBroadcast();
+      return;
+    }
+
     if (message.type === "leave") {
       try { ws.close(1000, "Player left"); } catch {}
       this.onClose(ws);
