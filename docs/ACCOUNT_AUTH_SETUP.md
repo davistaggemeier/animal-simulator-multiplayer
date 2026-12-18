@@ -65,3 +65,14 @@ Apply both migrations to D1 before deploying. The account API uses bearer tokens
 - Add abuse controls/rate limiting before public launch. This first API foundation does not yet implement distributed rate limits.
 - Run automated tests for registration, guest linking, Google callback replay, session expiry, email token expiry, and save round trips before deployment.
 - Do not deploy until D1 migrations, Google OAuth credentials, Resend sender, and callback URL are configured and verified.
+
+
+## Google OAuth client created (2026-12-18)
+
+The Google Cloud project `animal-simulator-io` now has an External OAuth consent screen named `Animal Simulator.io` in Testing mode and a Web application client named `Animal Simulator.io Web Client`.
+- OAuth client ID: `426896471210-a9shi5pak95g41d01l4c9s6i0f145qio.apps.googleusercontent.com`
+- Authorized redirect URI: `https://animal-simulator-multiplayer.davistaggemeier82.workers.dev/api/auth/google/callback`
+- The Default Google account is listed as a test user.
+- The client secret was generated, but has not been copied into Cloudflare. Add it as the encrypted Worker secret `GOOGLE_CLIENT_SECRET` manually; never commit it or paste it into chat.
+- `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_URI` are now configured as non-secret Wrangler vars in this branch.
+- OAuth consent remains in Testing; only listed test users can sign in until the app is reviewed/published.
