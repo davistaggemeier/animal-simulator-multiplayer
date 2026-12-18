@@ -1,0 +1,6 @@
+# Merge the D1 binding into wrangler.toml after creating the database.
+# Replace the placeholder with the database_id returned by: wrangler d1 create animal-simulator-accounts
+[[d1_databases]]
+binding = "DB"
+database_name = "animal-simulator-accounts"
+database_id = "REPLACE_WITH_REAL_D1_DATABASE_ID"
