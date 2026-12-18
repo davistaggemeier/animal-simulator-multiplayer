@@ -2,9 +2,9 @@
 WebSocket multiplayer server for Animal Simulator.io
 
 
-## Limite inicial de sala
+## Limite atual de sala
 
-O servidor aplica um limite de **50 jogadores simultâneos por sala**. Esse limite é por sala, não global; salas com IDs diferentes usam instâncias independentes de Durable Object.
+Após a aprovação do teste de 50 jogadores, o servidor foi avançado para **100 jogadores simultâneos por sala**. Esse limite é por sala, não global; salas com IDs diferentes usam instâncias independentes de Durable Object.
 
 O endpoint `/health` anuncia `maxPlayers` para que o cliente e os testes possam conferir a configuração publicada.
 
@@ -20,5 +20,5 @@ O teste é executado ao alterar `src/index.js` na branch `main` ou manualmente p
 Comando local (Node.js 22 ou superior):
 
 ```bash
-PLAYERS=50 node tests/load-test.mjs
+PLAYERS=100 node tests/load-test.mjs
 ```
