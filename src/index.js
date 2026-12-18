@@ -1,4 +1,4 @@
-const MAX_PLAYERS = 50;
+const MAX_PLAYERS = 100;
 const MAX_MESSAGE_LENGTH = 4096;
 const WORLD = { minX: 24, maxX: 2376, minY: 24, maxY: 1776 };
 
