@@ -151,14 +151,17 @@ async function handle(request, env) {
     return response({ ok: true, updatedAt: timestamp }, 200, cors(request));
   }
 
-  if (path === "/api/auth/verify-email" && request.method === "POST") {
-    const body = await jsonBody(request), tokenHash = await hash(clean(body?.token, 128));
+  if (path === "/api/auth/verify-email" && (request.method === "POST" || request.method === "GET")) {
+    const body = request.method === "POST" ? await jsonBody(request) : null;
+    const actionToken = request.method === "GET" ? url.searchParams.get("token") : body?.token;
+    const tokenHash = await hash(clean(actionToken, 128));
     const token = await env.DB.prepare("SELECT user_id FROM account_action_tokens WHERE token_hash=? AND purpose='verify_email' AND used_at IS NULL AND expires_at>?").bind(tokenHash, now()).first();
     if (!token) return fail("INVALID_OR_EXPIRED_TOKEN", 400);
     await env.DB.batch([
       env.DB.prepare("UPDATE users SET email_verified_at=?,updated_at=? WHERE id=?").bind(now(), now(), token.user_id),
       env.DB.prepare("UPDATE account_action_tokens SET used_at=? WHERE token_hash=?").bind(now(), tokenHash)
     ]);
+    if (request.method === "GET") return new Response("<!doctype html><meta charset=utf-8><meta name=viewport content=width=device-width,initial-scale=1><title>E-mail confirmado</title><main style='font:16px system-ui;max-width:520px;margin:15vh auto;padding:24px;text-align:center'><h1>E-mail confirmado</h1><p>Sua conta Animal Simulator.io foi verificada. Você já pode voltar ao jogo.</p></main>", { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     return response({ ok: true }, 200, cors(request));
   }
 
@@ -173,7 +176,14 @@ async function handle(request, env) {
     return response({ ok: true, message: "Se a conta existir, enviaremos as instruções." }, 200, cors(request));
   }
 
-  if (path === "/api/auth/reset-password" && request.method === "POST") {
+  if (path === "/api/auth/reset-password" && (request.method === "POST" || request.method === "GET")) {
+    if (request.method === "GET") {
+      const resetToken = clean(url.searchParams.get("token"), 128);
+      if (!resetToken) return fail("INVALID_OR_EXPIRED_TOKEN");
+      const safeToken = resetToken.replace(/[^a-f0-9]/gi, "");
+      const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Redefinir senha</title><main style="font:16px system-ui;max-width:440px;margin:12vh auto;padding:24px"><h1>Redefinir senha</h1><p>Crie uma nova senha com pelo menos 10 caracteres.</p><input id="p" type="password" minlength="10" maxlength="128" placeholder="Nova senha" style="box-sizing:border-box;width:100%;padding:12px"><button id="b" style="margin-top:12px;padding:12px 18px">Salvar senha</button><p id="m"></p></main><script>document.getElementById("b").onclick=async()=>{const p=document.getElementById("p").value,m=document.getElementById("m");if(p.length<10){m.textContent="Use pelo menos 10 caracteres.";return;}const r=await fetch(location.pathname,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({token:"${safeToken}",password:p})});const d=await r.json();m.textContent=r.ok?"Senha alterada. Você já pode voltar ao jogo.":(d.error||"Não foi possível alterar a senha.");};<\/script>`;
+      return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
     const body = await jsonBody(request);
     if (typeof body?.password !== "string" || body.password.length < 10 || body.password.length > 128) return fail("PASSWORD_TOO_SHORT");
     const tokenHash = await hash(clean(body?.token, 128));
