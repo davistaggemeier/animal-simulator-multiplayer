@@ -188,7 +188,7 @@ async function handle(request, env) {
     return response({ ok: true }, 200, cors(request));
   }
 
-  if (path === "/api/auth/google" && request.method === "GET") {
+  if (path === "/api/auth/google/start" && request.method === "POST") {
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_REDIRECT_URI) return fail("GOOGLE_OAUTH_NOT_CONFIGURED", 503);
     const guest = await currentUser(request, env);
     const state = random(32), timestamp = now();
@@ -202,7 +202,7 @@ async function handle(request, env) {
       state,
       prompt: "select_account"
     });
-    return Response.redirect("https://accounts.google.com/o/oauth2/v2/auth?" + params.toString(), 302);
+    return response({ url: "https://accounts.google.com/o/oauth2/v2/auth?" + params.toString() }, 200, cors(request));
   }
 
   if (path === "/api/auth/google/callback" && request.method === "GET") {
