@@ -102,7 +102,7 @@ async function handle(request, env) {
       await env.DB.prepare("INSERT INTO auth_identities (id,user_id,provider,password_hash,password_salt,created_at) VALUES (?,?, 'password',?,?,?)")
         .bind(crypto.randomUUID(), userId, derived, salt, timestamp).run();
       const verify = await createActionToken(env.DB, userId, "verify_email");
-      const link = (env.PUBLIC_GAME_URL || url.origin) + "/verify-email?token=" + encodeURIComponent(verify);
+      const link = url.origin + "/api/auth/verify-email?token=" + encodeURIComponent(verify);
       try { await sendEmail(env, email, "Confirme seu e-mail — Animal Simulator.io", '<p>Confirme seu e-mail:</p><p><a href="' + link + '">Verificar e-mail</a></p><p>O link expira em 1 hora.</p>'); }
       catch (e) { return response({ error: e.message, accountCreated: true, emailVerificationPending: true }, 503, cors(request)); }
       return response({ token: await issueSession(env.DB, userId), user: { id: userId, email, displayName: clean(body?.name,40) || "Jogador", isGuest: false }, emailVerificationPending: true }, 201, cors(request));
@@ -167,7 +167,7 @@ async function handle(request, env) {
     const row = await env.DB.prepare("SELECT id FROM users WHERE email=? AND is_guest=0").bind(email).first();
     if (row) {
       const token = await createActionToken(env.DB, row.id, "reset_password");
-      const link = (env.PUBLIC_GAME_URL || url.origin) + "/reset-password?token=" + encodeURIComponent(token);
+      const link = url.origin + "/api/auth/reset-password?token=" + encodeURIComponent(token);
       try { await sendEmail(env, email, "Redefinir senha — Animal Simulator.io", '<p>Redefina sua senha:</p><p><a href="' + link + '">Criar nova senha</a></p><p>O link expira em 1 hora.</p>'); } catch {}
     }
     return response({ ok: true, message: "Se a conta existir, enviaremos as instruções." }, 200, cors(request));
