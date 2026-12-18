@@ -11,7 +11,7 @@ on:
       players:
         description: "Number of simultaneous players to test in one isolated room"
         required: true
-        default: "50"
+        default: "100"
         type: choice
         options:
           - "50"
@@ -36,6 +36,6 @@ jobs:
         env:
           WORKER_HTTP_URL: "https://animal-simulator-multiplayer.davistaggemeier82.workers.dev"
           WORKER_WS_URL: "wss://animal-simulator-multiplayer.davistaggemeier82.workers.dev"
-          PLAYERS: ${{ inputs.players || '50' }}
+          PLAYERS: ${{ inputs.players || '100' }}
           HOLD_MS: "15000"
           HEALTH_WAIT_MS: "180000"
