@@ -4,7 +4,7 @@ const MAX_SAVE_BYTES = 128 * 1024;
 
 const response = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status,
-  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers }
+  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*", "access-control-allow-methods": "GET,POST,PUT,OPTIONS", "access-control-allow-headers": "Content-Type,Authorization", ...headers }
 });
 const fail = (error, status = 400) => response({ error }, status);
 const now = () => Math.floor(Date.now() / 1000);
@@ -23,7 +23,7 @@ const jsonBody = async request => {
   catch { return null; }
 };
 const cors = request => ({
-  "access-control-allow-origin": request.headers.get("Origin") || "*",
+  "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
   "access-control-allow-headers": "Content-Type,Authorization",
   "vary": "Origin"
