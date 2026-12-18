@@ -69,9 +69,9 @@ async function createActionToken(db, userId, purpose) {
   return token;
 }
 async function handle(request, env) {
-  if (!env.DB) return fail("ACCOUNT_DATABASE_NOT_CONFIGURED", 503);
   const url = new URL(request.url), path = url.pathname;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(request) });
+  if (!env.DB) return fail("ACCOUNT_DATABASE_NOT_CONFIGURED", 503);
 
   if (path === "/api/auth/guest" && request.method === "POST") {
     const body = await jsonBody(request);
@@ -167,7 +167,7 @@ async function handle(request, env) {
 
   if (path === "/api/auth/forgot-password" && request.method === "POST") {
     const body = await jsonBody(request), email = emailValue(body?.email);
-    const row = await env.DB.prepare("SELECT id FROM users WHERE email=? AND is_guest=0").bind(email).first();
+    const row = await env.DB.prepare("SELECT u.id FROM users u JOIN auth_identities i ON i.user_id=u.id AND i.provider='password' WHERE u.email=? AND u.is_guest=0").bind(email).first();
     if (row) {
       const token = await createActionToken(env.DB, row.id, "reset_password");
       const link = url.origin + "/api/auth/reset-password?token=" + encodeURIComponent(token);
