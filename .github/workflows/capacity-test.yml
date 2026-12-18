@@ -1,0 +1,41 @@
+name: Multiplayer capacity test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/index.js"
+  workflow_dispatch:
+    inputs:
+      players:
+        description: "Number of simultaneous players to test in one isolated room"
+        required: true
+        default: "50"
+        type: choice
+        options:
+          - "50"
+          - "100"
+          - "200"
+
+jobs:
+  load-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test multiplayer capacity
+        run: node tests/load-test.mjs
+        env:
+          WORKER_HTTP_URL: "https://animal-simulator-multiplayer.davistaggemeier82.workers.dev"
+          WORKER_WS_URL: "wss://animal-simulator-multiplayer.davistaggemeier82.workers.dev"
+          PLAYERS: ${{ inputs.players || '50' }}
+          HOLD_MS: "15000"
+          HEALTH_WAIT_MS: "180000"
