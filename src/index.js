@@ -1,4 +1,4 @@
-const MAX_PLAYERS = 64;
+const MAX_PLAYERS = 50;
 const MAX_MESSAGE_LENGTH = 4096;
 const WORLD = { minX: 24, maxX: 2376, minY: 24, maxY: 1776 };
 
@@ -18,7 +18,9 @@ export default {
         status: "online",
         websocket: "/room/<roomId>",
         protocol: 1,
-        features: ["shared-world", "player-sync", "player-identity", "reconnect", "player-combat"]
+        maxPlayers: MAX_PLAYERS,
+        capacityScope: "per-room",
+        features: ["shared-world", "player-sync", "player-identity", "reconnect", "player-combat", "room-capacity-limit"]
       });
     }
 
