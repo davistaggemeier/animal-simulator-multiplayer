@@ -188,6 +188,87 @@ async function handle(request, env) {
     return response({ ok: true }, 200, cors(request));
   }
 
+  if (path === "/api/auth/google" && request.method === "GET") {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_REDIRECT_URI) return fail("GOOGLE_OAUTH_NOT_CONFIGURED", 503);
+    const guest = await currentUser(request, env);
+    const state = random(32), timestamp = now();
+    await env.DB.prepare("INSERT INTO oauth_states (state_hash,session_user_id,expires_at,created_at) VALUES (?,?,?,?)")
+      .bind(await hash(state), guest?.id || null, timestamp + 600, timestamp).run();
+    const params = new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID,
+      redirect_uri: env.GOOGLE_REDIRECT_URI,
+      response_type: "code",
+      scope: "openid email profile",
+      state,
+      prompt: "select_account"
+    });
+    return Response.redirect("https://accounts.google.com/o/oauth2/v2/auth?" + params.toString(), 302);
+  }
+
+  if (path === "/api/auth/google/callback" && request.method === "GET") {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.GOOGLE_REDIRECT_URI) return fail("GOOGLE_OAUTH_NOT_CONFIGURED", 503);
+    const state = url.searchParams.get("state") || "", code = url.searchParams.get("code") || "";
+    if (!state || !code) return fail("GOOGLE_OAUTH_CANCELLED", 400);
+    const stateHash = await hash(state);
+    const oauthState = await env.DB.prepare("SELECT session_user_id FROM oauth_states WHERE state_hash=? AND used_at IS NULL AND expires_at>?")
+      .bind(stateHash, now()).first();
+    if (!oauthState) return fail("INVALID_OR_EXPIRED_OAUTH_STATE", 400);
+    await env.DB.prepare("UPDATE oauth_states SET used_at=? WHERE state_hash=? AND used_at IS NULL").bind(now(), stateHash).run();
+
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: env.GOOGLE_REDIRECT_URI,
+        grant_type: "authorization_code"
+      })
+    });
+    if (!tokenResponse.ok) return fail("GOOGLE_TOKEN_EXCHANGE_FAILED", 401);
+    const tokenData = await tokenResponse.json();
+    if (!tokenData.access_token) return fail("GOOGLE_TOKEN_EXCHANGE_FAILED", 401);
+    const profileResponse = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { authorization: "Bearer " + tokenData.access_token }
+    });
+    if (!profileResponse.ok) return fail("GOOGLE_PROFILE_FAILED", 401);
+    const profile = await profileResponse.json();
+    if (!profile.sub || !profile.email || profile.email_verified !== true) return fail("GOOGLE_EMAIL_NOT_VERIFIED", 403);
+
+    let identity = await env.DB.prepare("SELECT user_id FROM auth_identities WHERE provider='google' AND provider_subject=?")
+      .bind(profile.sub).first();
+    let userId;
+    if (identity) {
+      userId = identity.user_id;
+      if (oauthState.session_user_id && oauthState.session_user_id !== userId) return fail("GOOGLE_ACCOUNT_ALREADY_LINKED", 409);
+    } else if (oauthState.session_user_id) {
+      const guest = await env.DB.prepare("SELECT id,is_guest FROM users WHERE id=?").bind(oauthState.session_user_id).first();
+      if (!guest || !guest.is_guest) return fail("GUEST_SESSION_EXPIRED", 401);
+      const emailOwner = await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(emailValue(profile.email)).first();
+      if (emailOwner) return fail("EMAIL_ALREADY_IN_USE_SIGN_IN_FIRST", 409);
+      userId = guest.id;
+      await env.DB.prepare("UPDATE users SET email=?,display_name=?,is_guest=0,email_verified_at=?,updated_at=? WHERE id=?")
+        .bind(emailValue(profile.email), clean(profile.name, 40) || "Jogador", now(), now(), userId).run();
+      await env.DB.prepare("INSERT INTO auth_identities (id,user_id,provider,provider_subject,created_at) VALUES (?,?, 'google',?,?)")
+        .bind(crypto.randomUUID(), userId, profile.sub, now()).run();
+    } else {
+      const emailOwner = await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(emailValue(profile.email)).first();
+      if (emailOwner) return fail("EMAIL_ALREADY_REGISTERED_USE_EXISTING_LOGIN", 409);
+      userId = crypto.randomUUID();
+      const timestamp = now();
+      await env.DB.prepare("INSERT INTO users (id,email,display_name,is_guest,email_verified_at,created_at,updated_at) VALUES (?,?,?,0,?,?,?)")
+        .bind(userId, emailValue(profile.email), clean(profile.name, 40) || "Jogador", timestamp, timestamp, timestamp).run();
+      await env.DB.prepare("INSERT INTO auth_identities (id,user_id,provider,provider_subject,created_at) VALUES (?,?, 'google',?,?)")
+        .bind(crypto.randomUUID(), userId, profile.sub, timestamp).run();
+      await env.DB.prepare("INSERT INTO player_saves (user_id,data_json,updated_at) VALUES (?, '{}', ?)").bind(userId, timestamp).run();
+    }
+    const sessionToken = await issueSession(env.DB, userId);
+    const destination = env.PUBLIC_GAME_URL;
+    if (destination) return Response.redirect(destination.replace(/\/$/, "") + "/#auth_token=" + encodeURIComponent(sessionToken), 302);
+    return response({ token: sessionToken, user: { id: userId, email: emailValue(profile.email), displayName: clean(profile.name, 40) || "Jogador", isGuest: false } }, 200, cors(request));
+  }
+
   return fail("NOT_FOUND", 404);
 }
 export { handle as handleAccountRequest };
