@@ -39,6 +39,9 @@ export class RoomDO {
     this.env = env;
     this.sessions = new Map();
     this.broadcastTimer = null;
+    this.availableFood = new Set(Array.from({ length: 48 }, (_, i) => `food_${i}`));
+    this.spawnedFoods = new Map();
+    this.foodRespawnSeq = 0;
   }
 
   async fetch(request) {
@@ -127,6 +130,51 @@ export class RoomDO {
 
     if (message.type === "ping") {
       this.send(ws, { type: "pong", time: now });
+      return;
+    }
+
+    if (message.type === "world-sync") {
+      this.send(ws, {
+        type: "world-state",
+        available: [...this.availableFood],
+        spawned: [...this.spawnedFoods.values()]
+      });
+      return;
+    }
+
+    if (message.type === "foodCollect") {
+      if (!session.active || session.hp <= 0) return;
+      const foodId = cleanText(message.foodId, 48);
+      const foodX = finiteNumber(message.x);
+      const foodY = finiteNumber(message.y);
+      const kinds = ["berry", "seed", "mushroom", "acorn", "fruit", "insect"];
+      const suppliedKind = kinds.includes(message.kind) ? message.kind : "berry";
+      if (!foodId || !this.availableFood.has(foodId) || foodX === null || foodY === null ||
+          foodX < 65 || foodX > 2335 || foodY < 65 || foodY > 1735 ||
+          Math.hypot(session.x - foodX, session.y - foodY) > 58) {
+        this.send(ws, { type: "food-reject", foodId });
+        return;
+      }
+
+      const existing = this.spawnedFoods.get(foodId);
+      const collectedKind = existing?.kind || suppliedKind;
+      this.availableFood.delete(foodId);
+      this.spawnedFoods.delete(foodId);
+
+      const nextFood = this.createRespawnFood();
+      this.availableFood.add(nextFood.id);
+      this.spawnedFoods.set(nextFood.id, nextFood);
+
+      const update = {
+        type: "food-update",
+        removeId: foodId,
+        food: nextFood,
+        collectorId: session.id,
+        kind: collectedKind
+      };
+      for (const [client, player] of this.sessions) {
+        if (player.joined && client.readyState === WebSocket.OPEN) this.send(client, update);
+      }
       return;
     }
 
@@ -241,6 +289,60 @@ export class RoomDO {
     this.send(ws, { type: "error", message: "Unknown message type" });
   }
 
+  createRespawnFood() {
+    const seq = this.foodRespawnSeq++;
+    let state = (0x414c494f ^ Math.imul(seq + 1, 0x9e3779b9)) >>> 0;
+    const random = () => {
+      state = (state + 0x6D2B79F5) | 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const kinds = ["berry", "seed", "mushroom", "acorn", "fruit", "insect"];
+    const weights = [23, 22, 18, 16, 13, 8];
+    let x = 1200;
+    let y = 900;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      x = 65 + random() * 2270;
+      y = 65 + random() * 1450;
+      const inLakeA = ((x - 430) / 190) ** 2 + ((y - 1050) / 145) ** 2 < 1.18;
+      const inLakeB = ((x - 1810) / 170) ** 2 + ((y - 1010) / 128) ** 2 < 1.18;
+      const coastY = 1575 + 43 * Math.sin(x / 190) + 22 * Math.sin(x / 83);
+      const nearOcean = y > coastY - 78;
+      let nearRiver = false;
+      const curves = [
+        [[0, 420], [480, 250], [630, 820], [1050, 520]],
+        [[1050, 520], [1400, 300], [1700, 820], [2400, 420]]
+      ];
+      for (const curve of curves) {
+        let previous = null;
+        for (let i = 0; i <= 36; i++) {
+          const t = i / 36, u = 1 - t;
+          const px = u*u*u*curve[0][0] + 3*u*u*t*curve[1][0] + 3*u*t*t*curve[2][0] + t*t*t*curve[3][0];
+          const py = u*u*u*curve[0][1] + 3*u*u*t*curve[1][1] + 3*u*t*t*curve[2][1] + t*t*t*curve[3][1];
+          if (previous && pointSegmentDistance(x, y, previous, { x: px, y: py }) < 88) nearRiver = true;
+          previous = { x: px, y: py };
+        }
+      }
+      if (!inLakeA && !inLakeB && !nearOcean && !nearRiver) break;
+    }
+    let roll = random() * weights.reduce((sum, value) => sum + value, 0);
+    let kind = "berry";
+    for (let i = 0; i < kinds.length; i++) {
+      roll -= weights[i];
+      if (roll <= 0) { kind = kinds[i]; break; }
+    }
+    return {
+      id: `food_r${seq}`,
+      x,
+      y,
+      r: kind === "fruit" ? 15 : kind === "mushroom" ? 13 : 10 + random() * 3,
+      kind,
+      phase: random() * Math.PI * 2
+    };
+  }
+
   scheduleBroadcast() {
     if (this.broadcastTimer !== null) return;
     this.broadcastTimer = setTimeout(() => {
@@ -299,6 +401,12 @@ export class RoomDO {
   }
 }
 
+function pointSegmentDistance(px, py, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len)) : 0;
+  return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
 function finiteNumber(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
