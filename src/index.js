@@ -1,5 +1,6 @@
 const MAX_PLAYERS = 64;
 const MAX_MESSAGE_LENGTH = 4096;
+const WORLD = { minX: 24, maxX: 2376, minY: 24, maxY: 1776 };
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -11,19 +12,18 @@ function json(data, status = 200) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-
     if (url.pathname === "/" || url.pathname === "/health") {
       return json({
         service: "Animal Simulator.io Multiplayer",
         status: "online",
         websocket: "/room/<roomId>",
-        protocol: 1
+        protocol: 1,
+        features: ["shared-world", "player-sync", "player-identity", "reconnect", "player-combat"]
       });
     }
 
-    const match = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]{1,48})$/);
+    const match = url.pathname.match(/^\\/room\\/([a-zA-Z0-9_-]{1,48})$/);
     if (!match) return json({ error: "Use /room/<roomId>" }, 404);
-
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return json({ error: "WebSocket upgrade required" }, 426);
     }
@@ -38,6 +38,7 @@ export class RoomDO {
     this.state = state;
     this.env = env;
     this.sessions = new Map();
+    this.broadcastTimer = null;
   }
 
   async fetch(request) {
@@ -46,49 +47,63 @@ export class RoomDO {
     }
 
     const sockets = [...this.sessions.keys()].filter(ws => ws.readyState === WebSocket.OPEN);
-    if (sockets.length >= MAX_PLAYERS) {
-      return json({ error: "Room is full" },  roomFullStatus());
-    }
+    if (sockets.length >= MAX_PLAYERS) return json({ error: "Room is full" }, 503);
 
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
-
     server.accept();
     this.sessions.set(server, {
       id: crypto.randomUUID(),
       name: "Jogador",
       animal: "rat",
-      x: 0,
-      y: 0,
+      x: 1200,
+      y: 900,
       angle: 0,
-      skin: "default",
-      joined: false
+      skin: "natural",
+      hp: 100,
+      maxHp: 100,
+      damage: 18,
+      defense: 3,
+      joined: false,
+      active: false,
+      moving: false,
+      lastSeen: Date.now(),
+      lastStateAt: 0,
+      lastAttackAt: 0,
+      lastCombatAt: 0,
+      invulnerableUntil: 0,
+      attackingUntil: 0,
+      lastHitBy: ""
     });
 
     server.addEventListener("message", event => this.onMessage(server, event.data));
     server.addEventListener("close", () => this.onClose(server));
     server.addEventListener("error", () => this.onClose(server));
-
     return new Response(null, { status: 101, webSocket: client });
   }
 
   onMessage(ws, raw) {
     const session = this.sessions.get(ws);
     if (!session) return;
-
     if (typeof raw !== "string" || raw.length > MAX_MESSAGE_LENGTH) {
       this.send(ws, { type: "error", message: "Invalid message" });
       return;
     }
 
     let message;
-    try {
-      message = JSON.parse(raw);
-    } catch {
+    try { message = JSON.parse(raw); }
+    catch {
       this.send(ws, { type: "error", message: "Invalid JSON" });
       return;
     }
+    if (!message || typeof message !== "object" || Array.isArray(message)) {
+      this.send(ws, { type: "error", message: "Invalid message format" });
+      return;
+    }
+
+    const now = Date.now();
+    session.lastSeen = now;
 
     if (message.type === "join") {
       if (session.joined) return;
@@ -97,27 +112,53 @@ export class RoomDO {
         ws.close(1008, "Unsupported protocol");
         return;
       }
-
       session.name = cleanText(message.name, 20) || "Jogador";
       session.animal = "rat";
       session.joined = true;
-      this.send(ws, { type: "welcome", playerId: session.id });
-      this.broadcast();
+      this.send(ws, { type: "welcome", playerId: session.id, protocol: 1, maxPlayers: MAX_PLAYERS });
+      this.scheduleBroadcast();
+      return;
+    }
+
+    if (!session.joined) {
+      this.send(ws, { type: "error", message: "Send join first" });
+      return;
+    }
+
+    if (message.type === "ping") {
+      this.send(ws, { type: "pong", time: now });
       return;
     }
 
     if (message.type === "leave") {
-      ws.close(1000, "Player left");
+      try { ws.close(1000, "Player left"); } catch {}
       this.onClose(ws);
       return;
     }
 
-    if (message.type === "state") {
-      if (!session.joined) {
-        this.send(ws, { type: "error", message: "Send join first" });
-        return;
-      }
+    if (message.type === "idle") {
+      session.active = false;
+      session.moving = false;
+      this.scheduleBroadcast();
+      return;
+    }
 
+    if (message.type === "respawn") {
+      session.x = clampNumber(finiteNumber(message.x) ?? 1200, WORLD.minX, WORLD.maxX);
+      session.y = clampNumber(finiteNumber(message.y) ?? 900, WORLD.minY, WORLD.maxY);
+      session.angle = 0;
+      session.hp = 100;
+      session.maxHp = 100;
+      session.active = true;
+      session.moving = false;
+      session.invulnerableUntil = now + 1200;
+      session.lastCombatAt = now;
+      session.lastSeen = now;
+      this.scheduleBroadcast();
+      return;
+    }
+
+    if (message.type === "state") {
       const x = finiteNumber(message.x);
       const y = finiteNumber(message.y);
       const angle = finiteNumber(message.angle);
@@ -125,33 +166,100 @@ export class RoomDO {
         this.send(ws, { type: "error", message: "Invalid player state" });
         return;
       }
+      if (now - session.lastStateAt < 40) return;
+      session.lastStateAt = now;
+      session.active = true;
+      session.x = clampNumber(x, WORLD.minX, WORLD.maxX);
+      session.y = clampNumber(y, WORLD.minY, WORLD.maxY);
+      session.angle = wrapAngle(angle);
+      session.skin = cleanText(message.skin, 32) || "natural";
+      session.moving = message.moving === true;
+      session.damage = clampNumber(finiteNumber(message.damage) ?? session.damage, 6, 26);
+      session.defense = clampNumber(finiteNumber(message.defense) ?? session.defense, 0, 10);
 
-      session.x = clamp(x, -100000, 100000);
-      session.y = clamp(y, -100000, 100000);
-      session.angle = clamp(angle, -Math.PI * 100, Math.PI * 100);
-      session.skin = cleanText(message.skin, 32) || "default";
-      this.broadcast();
+      // Local health can fall due to hunger, thirst or environmental damage.
+      // Ignore delayed health packets that would undo a recent combat hit.
+      const reportedHp = finiteNumber(message.hp);
+      if (reportedHp !== null) {
+        const hp = clampNumber(reportedHp, 0, 100);
+        if (hp <= session.hp || now - session.lastCombatAt > 1000) session.hp = hp;
+      }
+      this.scheduleBroadcast();
+      return;
+    }
+
+    if (message.type === "attack") {
+      if (!session.active || session.hp <= 0 || now - session.lastAttackAt < 520) return;
+      const angle = finiteNumber(message.angle);
+      if (angle === null) return;
+      session.angle = wrapAngle(angle);
+      session.lastAttackAt = now;
+      session.attackingUntil = now + 230;
+
+      let target = null;
+      let bestDistance = Infinity;
+      for (const [candidateWs, candidate] of this.sessions) {
+        if (candidateWs === ws || !candidate.joined || !candidate.active || candidate.hp <= 0) continue;
+        if (now < candidate.invulnerableUntil) continue;
+        const dx = candidate.x - session.x;
+        const dy = candidate.y - session.y;
+        const distance = Math.hypot(dx, dy);
+        if (distance > 68 || distance >= bestDistance) continue;
+        const direction = Math.atan2(dy, dx);
+        if (Math.abs(angleDifference(direction, session.angle)) > 0.9) continue;
+        bestDistance = distance;
+        target = { ws: candidateWs, session: candidate };
+      }
+
+      if (target) {
+        const damage = Math.max(4, Math.round(session.damage - target.session.defense * 0.7));
+        target.session.hp = Math.max(0, target.session.hp - damage);
+        target.session.invulnerableUntil = now + 520;
+        target.session.lastCombatAt = now;
+        target.session.lastHitBy = session.name;
+        this.send(ws, {
+          type: "combat", result: "hit", attackerId: session.id,
+          targetId: target.session.id, targetName: target.session.name, damage,
+          targetHp: target.session.hp
+        });
+        this.send(target.ws, {
+          type: "combat", result: "taken", attackerId: session.id,
+          attackerName: session.name, targetId: target.session.id, damage,
+          targetHp: target.session.hp
+        });
+      }
+      this.scheduleBroadcast();
       return;
     }
 
     this.send(ws, { type: "error", message: "Unknown message type" });
   }
 
+  scheduleBroadcast() {
+    if (this.broadcastTimer !== null) return;
+    this.broadcastTimer = setTimeout(() => {
+      this.broadcastTimer = null;
+      this.broadcast();
+    }, 40);
+  }
+
   onClose(ws) {
     const session = this.sessions.get(ws);
     if (!session) return;
     this.sessions.delete(ws);
-    if (session.joined) this.broadcast();
+    if (session.joined) this.scheduleBroadcast();
   }
 
   broadcast() {
+    const now = Date.now();
     const players = [];
     for (const [ws, session] of this.sessions) {
-      if (ws.readyState !== WebSocket.OPEN) {
+      if (ws.readyState !== WebSocket.OPEN || now - session.lastSeen > 35000) {
         this.sessions.delete(ws);
+        try { ws.close(1001, "Connection timed out"); } catch {}
         continue;
       }
-      if (session.joined) {
+      if (session.joined && session.active) {
         players.push({
           id: session.id,
           name: session.name,
@@ -159,37 +267,49 @@ export class RoomDO {
           y: session.y,
           angle: session.angle,
           animal: session.animal,
-          skin: session.skin
+          skin: session.skin,
+          hp: session.hp,
+          maxHp: session.maxHp,
+          attacking: now < session.attackingUntil,
+          lastHitBy: session.lastHitBy
         });
       }
     }
 
-    const payload = JSON.stringify({ type: "players", players });
+    const payload = JSON.stringify({ type: "players", players, serverTime: now });
     for (const [ws, session] of this.sessions) {
       if (session.joined && ws.readyState === WebSocket.OPEN) {
-        try { ws.send(payload); } catch { this.onClose(ws); }
+        try { ws.send(payload); }
+        catch { this.onClose(ws); }
       }
     }
   }
 
   send(ws, payload) {
     if (ws.readyState === WebSocket.OPEN) {
-      try { ws.send(JSON.stringify(payload)); } catch { this.onClose(ws); }
+      try { ws.send(JSON.stringify(payload)); }
+      catch { this.onClose(ws); }
     }
   }
 }
 
-function roomFullStatus() { return  fullStatusCode; }
-const fullStatusCode = 503;
-
 function finiteNumber(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
-function clamp(value, min, max) {
+function clampNumber(value, min, max) {
   return Math.max(min, Math.min(max, value));
+}
+function wrapAngle(value) {
+  let angle = value;
+  while (angle > Math.PI) angle -= Math.PI * 2;
+  while (angle < -Math.PI) angle += Math.PI * 2;
+  return angle;
+}
+function angleDifference(a, b) {
+  return wrapAngle(a - b);
 }
 function cleanText(value, maxLength) {
   return typeof value === "string"
-    ? value.replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, maxLength)
+    ? value.replace(/[<>\\u0000-\\u001f]/g, "").trim().slice(0, maxLength)
     : "";
 }
