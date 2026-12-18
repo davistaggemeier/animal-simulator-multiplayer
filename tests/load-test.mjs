@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const httpBase = (process.env.WORKER_HTTP_URL || "https://animal-simulator-multiplayer.davistaggemeier82.workers.dev").replace(/\/$/, "");
 const wsBase = (process.env.WORKER_WS_URL || httpBase.replace(/^https:/, "wss:").replace(/^http:/, "ws:")).replace(/\/$/, "");
-const playerCount = Number(process.env.PLAYERS || 50);
+const playerCount = Number(process.env.PLAYERS || 100);
 const holdMs = Number(process.env.HOLD_MS || 15000);
 const healthWaitMs = Number(process.env.HEALTH_WAIT_MS || 180000);
 const updateEveryMs = 100;
